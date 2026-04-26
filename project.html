@@ -1,0 +1,698 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Akademic AI - Ghana's Smart Academic Assistant | UCC 4.0 GPA & KNUST CWA</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
+    <style>
+        @keyframes slideIn {
+            from { opacity: 0; transform: translateY(20px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+        .animate-slide { animation: slideIn 0.5s ease-out; }
+        .gradient-primary { background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); }
+        .loading { display: inline-block; width: 20px; height: 20px; border: 3px solid #f3f3f3; border-top: 3px solid #667eea; border-radius: 50%; animation: spin 1s linear infinite; }
+        .modal { position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,0.5); display: flex; align-items: center; justify-content: center; z-index: 1000; }
+        .modal-content { background: white; border-radius: 20px; padding: 30px; max-width: 500px; width: 90%; max-height: 80vh; overflow-y: auto; }
+        .btn-primary { background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); color: white; padding: 10px 20px; border-radius: 10px; border: none; cursor: pointer; transition: transform 0.2s; }
+        .btn-primary:hover { transform: translateY(-2px); }
+    </style>
+</head>
+<body class="bg-gray-50">
+    <div id="app"></div>
+
+    <script>
+        const API_URL = 'http://localhost:8000';
+        const MOMO_NUMBER = '0595921215';
+        const FREE_TRIAL_DAYS = 5;
+        const PRICE = 20;
+        
+        let currentUser = null;
+        let hasAccess = false;
+        let userSubscription = null;
+        let currentTab = 'ai';
+        let uccGradeCount = 1;
+        let knustGradeCount = 1;
+        
+        const UCC_GRADE_POINTS = {
+            'A': 4.0, 'B+': 3.5, 'B': 3.0, 'C+': 2.5,
+            'C': 2.0, 'D+': 1.5, 'D': 1.0, 'E': 0
+        };
+        
+        // ============ API CALLS ============
+        
+        async function registerUser(userData) {
+            try {
+                const response = await fetch(`${API_URL}/api/register`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(userData)
+                });
+                const data = await response.json();
+                if (data.success) {
+                    currentUser = { user_id: data.user_id, ...userData };
+                    localStorage.setItem('akademic_user', JSON.stringify(currentUser));
+                    await checkAccess();
+                    render();
+                    return true;
+                } else {
+                    alert(data.message || 'Registration failed');
+                    return false;
+                }
+            } catch (error) {
+                alert('Connection error. Make sure the backend is running.');
+                return false;
+            }
+        }
+        
+        async function checkAccess() {
+            if (!currentUser) return false;
+            try {
+                const response = await fetch(`${API_URL}/api/check-access/${currentUser.user_id}`);
+                const data = await response.json();
+                hasAccess = data.has_access;
+                userSubscription = data;
+                return hasAccess;
+            } catch (error) {
+                return false;
+            }
+        }
+        
+        async function askAI(question, subject, level, university) {
+            if (!question) {
+                alert('Please type a question first!');
+                return;
+            }
+            
+            const answerDiv = document.getElementById('aiAnswer');
+            answerDiv.classList.remove('hidden');
+            answerDiv.innerHTML = '<div class="flex items-center"><div class="loading mr-3"></div> AI Tutor is thinking...</div>';
+            
+            try {
+                const response = await fetch(`${API_URL}/api/ask`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        text: question,
+                        subject: subject,
+                        level: level,
+                        university: university,
+                        user_id: currentUser?.user_id
+                    })
+                });
+                const data = await response.json();
+                
+                if (data.success) {
+                    answerDiv.innerHTML = `<div class="bg-gray-100 rounded-lg p-4 whitespace-pre-wrap leading-relaxed">${data.answer}</div>`;
+                } else if (data.premium_required) {
+                    answerDiv.innerHTML = `
+                        <div class="bg-yellow-100 border border-yellow-400 rounded-lg p-6 text-center">
+                            <i class="fas fa-lock text-3xl text-yellow-600 mb-3"></i>
+                            <p class="font-semibold text-yellow-800">${data.message}</p>
+                            <button onclick="showMomoPayment()" class="mt-4 bg-green-500 text-white px-6 py-2 rounded-lg font-semibold">
+                                Pay ₵${PRICE}/month
+                            </button>
+                        </div>
+                    `;
+                } else {
+                    answerDiv.innerHTML = `<div class="bg-red-100 text-red-700 p-4 rounded-lg">${data.message || 'Error getting response'}</div>`;
+                }
+            } catch (error) {
+                answerDiv.innerHTML = `<div class="bg-red-100 text-red-700 p-4 rounded-lg">Connection error. Make sure the backend is running.</div>`;
+            }
+        }
+        
+        async function showMomoPayment() {
+            const network = prompt('Enter your mobile network (MTN, Vodafone, AirtelTigo):');
+            if (!network) return;
+            
+            const phone = prompt('Enter your Mobile Money phone number (e.g., 024XXXXXXX):');
+            if (!phone) return;
+            
+            try {
+                const response = await fetch(`${API_URL}/api/payment/momo/initiate`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        user_id: currentUser.user_id,
+                        phone: phone,
+                        network: network
+                    })
+                });
+                const data = await response.json();
+                
+                if (data.success) {
+                    showModal(`
+                        <div class="text-center">
+                            <i class="fas fa-mobile-alt text-5xl text-green-600 mb-4"></i>
+                            <h3 class="text-xl font-bold mb-4">Complete Your Payment</h3>
+                            <div class="bg-gray-100 p-4 rounded-lg mb-4">
+                                <p class="font-bold">Send ₵${data.amount} to:</p>
+                                <p class="text-2xl font-mono text-green-600 my-2">${data.momo_number}</p>
+                                <p class="text-sm">Name: Akademic AI</p>
+                                <p class="text-xs text-gray-500 mt-2">Reference: ${data.payment_reference}</p>
+                            </div>
+                            <p class="text-sm text-gray-600 mb-4">After sending money, click the button below to verify.</p>
+                            <button onclick="confirmPayment('${data.payment_reference}')" class="bg-green-500 text-white px-6 py-3 rounded-lg w-full font-semibold">
+                                I Have Sent the Money
+                            </button>
+                        </div>
+                    `);
+                }
+            } catch (error) {
+                alert('Payment initiation failed. Please try again.');
+            }
+        }
+        
+        async function confirmPayment(paymentRef) {
+            closeModal();
+            showModal(`<div class="text-center"><div class="loading mx-auto mb-4"></div><h3>Verifying payment...</h3></div>`);
+            
+            try {
+                const response = await fetch(`${API_URL}/api/payment/momo/confirm/${paymentRef}`, {
+                    method: 'POST'
+                });
+                const data = await response.json();
+                closeModal();
+                
+                if (data.success) {
+                    alert('✅ Payment confirmed! Your Premium subscription is now active!');
+                    await checkAccess();
+                    render();
+                } else {
+                    alert('❌ Verification failed. Please contact support with your payment reference.');
+                }
+            } catch (error) {
+                closeModal();
+                alert('Error verifying payment. Please contact support.');
+            }
+        }
+        
+        // ============ GPA CALCULATIONS ==========
+        
+        function calculateUCCGPA() {
+            let totalPoints = 0;
+            let totalCredits = 0;
+            const rows = document.querySelectorAll('.ucc-row');
+            
+            rows.forEach((row, idx) => {
+                const gradeSelect = document.getElementById(`uccGrade${idx + 1}`);
+                const creditsInput = document.getElementById(`uccCredits${idx + 1}`);
+                
+                if (gradeSelect && creditsInput && creditsInput.value) {
+                    const grade = gradeSelect.value;
+                    const credits = parseFloat(creditsInput.value);
+                    totalPoints += UCC_GRADE_POINTS[grade] * credits;
+                    totalCredits += credits;
+                }
+            });
+            
+            const gpa = totalCredits > 0 ? (totalPoints / totalCredits).toFixed(2) : 0;
+            let classification = '';
+            let bgColor = '';
+            
+            if (gpa >= 3.6) {
+                classification = '🥇 First Class Honours';
+                bgColor = 'bg-yellow-500';
+            } else if (gpa >= 3.0) {
+                classification = '🥈 Second Class Upper';
+                bgColor = 'bg-blue-500';
+            } else if (gpa >= 2.5) {
+                classification = '🥉 Second Class Lower';
+                bgColor = 'bg-green-500';
+            } else {
+                classification = '📘 Pass';
+                bgColor = 'bg-gray-500';
+            }
+            
+            const resultDiv = document.getElementById('uccResult');
+            resultDiv.innerHTML = `
+                <div class="${bgColor} text-white rounded-xl p-6 text-center">
+                    <div class="text-5xl font-bold mb-2">${gpa}</div>
+                    <div class="text-xl mb-2">/ 4.0 - ${classification}</div>
+                    <div class="text-sm opacity-90">Total Credits: ${totalCredits}</div>
+                </div>
+            `;
+            resultDiv.classList.remove('hidden');
+        }
+        
+        function calculateKNUSTCWA() {
+            let totalWeighted = 0;
+            let totalCredits = 0;
+            const rows = document.querySelectorAll('.knust-row');
+            
+            rows.forEach((row, idx) => {
+                const scoreInput = document.getElementById(`knustScore${idx + 1}`);
+                const creditsInput = document.getElementById(`knustCredits${idx + 1}`);
+                
+                if (scoreInput && scoreInput.value && creditsInput && creditsInput.value) {
+                    const score = parseFloat(scoreInput.value);
+                    const credits = parseFloat(creditsInput.value);
+                    totalWeighted += score * credits;
+                    totalCredits += credits;
+                }
+            });
+            
+            const cwa = totalCredits > 0 ? (totalWeighted / totalCredits).toFixed(1) : 0;
+            let classification = '';
+            let bgColor = '';
+            
+            if (cwa >= 70) {
+                classification = '🥇 First Class Honours';
+                bgColor = 'bg-yellow-500';
+            } else if (cwa >= 60) {
+                classification = '🥈 Second Class Upper';
+                bgColor = 'bg-blue-500';
+            } else if (cwa >= 50) {
+                classification = '🥉 Second Class Lower';
+                bgColor = 'bg-green-500';
+            } else {
+                classification = '📘 Pass';
+                bgColor = 'bg-gray-500';
+            }
+            
+            const resultDiv = document.getElementById('knustResult');
+            resultDiv.innerHTML = `
+                <div class="${bgColor} text-white rounded-xl p-6 text-center">
+                    <div class="text-5xl font-bold mb-2">${cwa}%</div>
+                    <div class="text-xl mb-2">${classification}</div>
+                    <div class="text-sm opacity-90">Total Credits: ${totalCredits}</div>
+                </div>
+            `;
+            resultDiv.classList.remove('hidden');
+        }
+        
+        // ============ UI RENDERING ==========
+        
+        function renderLogin() {
+            return `
+                <div class="min-h-screen gradient-primary flex items-center justify-center p-4">
+                    <div class="bg-white rounded-2xl shadow-2xl p-8 max-w-md w-full animate-slide">
+                        <div class="text-center mb-8">
+                            <div class="text-6xl mb-4">🎓</div>
+                            <h1 class="text-3xl font-bold text-gray-800">Akademic AI</h1>
+                            <p class="text-gray-500 mt-2">UCC 4.0 GPA • KNUST CWA</p>
+                            <div class="flex justify-center gap-2 mt-3">
+                                <span class="bg-green-100 text-green-700 text-xs px-2 py-1 rounded">A=4.0, B+=3.5, B=3.0</span>
+                                <span class="bg-purple-100 text-purple-700 text-xs px-2 py-1 rounded">${FREE_TRIAL_DAYS} Days Free</span>
+                            </div>
+                        </div>
+                        
+                        <form id="registerForm" class="space-y-4">
+                            <div>
+                                <label class="block text-sm font-medium text-gray-700 mb-1">Full Name</label>
+                                <input type="text" id="name" required class="w-full px-4 py-2 border rounded-lg focus:ring-2 focus:ring-purple-500">
+                            </div>
+                            <div>
+                                <label class="block text-sm font-medium text-gray-700 mb-1">Email</label>
+                                <input type="email" id="email" required class="w-full px-4 py-2 border rounded-lg focus:ring-2 focus:ring-purple-500">
+                            </div>
+                            <div>
+                                <label class="block text-sm font-medium text-gray-700 mb-1">Phone (for Momo)</label>
+                                <input type="tel" id="phone" required class="w-full px-4 py-2 border rounded-lg focus:ring-2 focus:ring-purple-500" placeholder="024XXXXXXX">
+                            </div>
+                            <div>
+                                <label class="block text-sm font-medium text-gray-700 mb-1">University</label>
+                                <select id="university" required class="w-full px-4 py-2 border rounded-lg focus:ring-2 focus:ring-purple-500">
+                                    <option value="UCC">University of Cape Coast (UCC) - 4.0 GPA</option>
+                                    <option value="KNUST">KNUST - CWA System</option>
+                                </select>
+                            </div>
+                            <div>
+                                <label class="block text-sm font-medium text-gray-700 mb-1">Department</label>
+                                <input type="text" id="department" required class="w-full px-4 py-2 border rounded-lg focus:ring-2 focus:ring-purple-500">
+                            </div>
+                            <div>
+                                <label class="block text-sm font-medium text-gray-700 mb-1">Level</label>
+                                <select id="level" required class="w-full px-4 py-2 border rounded-lg focus:ring-2 focus:ring-purple-500">
+                                    <option value="100">100 Level</option>
+                                    <option value="200">200 Level</option>
+                                    <option value="300">300 Level</option>
+                                    <option value="400">400 Level</option>
+                                </select>
+                            </div>
+                            <button type="submit" class="w-full btn-primary py-3 rounded-lg font-semibold text-white">
+                                Start ${FREE_TRIAL_DAYS}-Day Free Trial
+                            </button>
+                        </form>
+                        
+                        <p class="text-center text-xs text-gray-500 mt-4">
+                            After trial: ₵${PRICE}/month via Mobile Money (${MOMO_NUMBER})
+                        </p>
+                    </div>
+                </div>
+            `;
+        }
+        
+        function renderDashboard() {
+            const isPremium = userSubscription?.subscription_status === 'active';
+            const isTrial = userSubscription?.subscription_status === 'trial';
+            const trialDays = userSubscription?.trial_remaining_days || 0;
+            const university = currentUser?.university;
+            
+            return `
+                <div class="min-h-screen bg-gray-50 pb-24">
+                    <!-- Header -->
+                    <div class="gradient-primary text-white p-6">
+                        <div class="max-w-7xl mx-auto">
+                            <div class="flex justify-between items-center flex-wrap gap-4">
+                                <div>
+                                    <h1 class="text-2xl font-bold">${currentUser?.name}</h1>
+                                    <p class="text-purple-200">${currentUser?.university} • ${currentUser?.department} • Level ${currentUser?.level}</p>
+                                </div>
+                                <div>
+                                    ${isPremium ? 
+                                        '<span class="bg-green-500 px-4 py-2 rounded-full text-sm font-bold animate-pulse">⭐ PREMIUM ⭐</span>' :
+                                        isTrial ?
+                                        `<span class="bg-yellow-500 px-4 py-2 rounded-full text-sm font-bold">🎁 TRIAL: ${trialDays} days left</span>` :
+                                        '<span class="bg-red-500 px-4 py-2 rounded-full text-sm font-bold">⚠️ EXPIRED</span>'
+                                    }
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    
+                    <div class="max-w-7xl mx-auto px-4 py-8">
+                        <!-- Upgrade Banner -->
+                        ${!isPremium ? `
+                            <div class="bg-yellow-50 border-2 border-yellow-400 rounded-2xl p-6 mb-8 animate-pulse">
+                                <div class="flex flex-wrap justify-between items-center gap-4">
+                                    <div>
+                                        <h2 class="text-xl font-bold text-yellow-800">🚀 Upgrade to Premium</h2>
+                                        <p class="text-yellow-700">Unlimited AI questions + Past questions + GPA tracking</p>
+                                        ${isTrial ? `<p class="text-sm text-yellow-600 mt-1">Your trial ends in ${trialDays} days!</p>` : ''}
+                                    </div>
+                                    <button onclick="showMomoPayment()" class="bg-green-500 text-white px-6 py-3 rounded-lg font-semibold hover:bg-green-600">
+                                        <i class="fas fa-mobile-alt mr-2"></i>Pay ₵${PRICE}/month
+                                    </button>
+                                </div>
+                            </div>
+                        ` : `
+                            <div class="bg-green-50 border border-green-200 rounded-2xl p-4 mb-8">
+                                <div class="flex items-center gap-3">
+                                    <i class="fas fa-check-circle text-green-500 text-2xl"></i>
+                                    <div>
+                                        <p class="font-semibold text-green-800">Premium Active!</p>
+                                        <p class="text-sm text-green-700">Expires: ${new Date(userSubscription?.subscription_expiry).toLocaleDateString()}</p>
+                                    </div>
+                                </div>
+                            </div>
+                        `}
+                        
+                        <!-- Tabs -->
+                        <div class="bg-white rounded-2xl shadow-lg overflow-hidden">
+                            <div class="border-b flex flex-wrap">
+                                <button onclick="currentTab='ai'; render()" class="px-6 py-3 ${currentTab === 'ai' ? 'gradient-primary text-white' : 'text-gray-600 hover:text-purple-600'} font-semibold transition">
+                                    <i class="fas fa-robot mr-2"></i>AI Tutor
+                                </button>
+                                <button onclick="currentTab='grades'; render()" class="px-6 py-3 ${currentTab === 'grades' ? 'gradient-primary text-white' : 'text-gray-600 hover:text-purple-600'} font-semibold transition">
+                                    <i class="fas fa-chart-line mr-2"></i>${university === 'UCC' ? 'GPA Calculator' : 'CWA Calculator'}
+                                </button>
+                                <button onclick="currentTab='questions'; render()" class="px-6 py-3 ${currentTab === 'questions' ? 'gradient-primary text-white' : 'text-gray-600 hover:text-purple-600'} font-semibold transition">
+                                    <i class="fas fa-book-open mr-2"></i>Past Questions
+                                </button>
+                                <button onclick="currentTab='tips'; render()" class="px-6 py-3 ${currentTab === 'tips' ? 'gradient-primary text-white' : 'text-gray-600 hover:text-purple-600'} font-semibold transition">
+                                    <i class="fas fa-lightbulb mr-2"></i>Study Tips
+                                </button>
+                            </div>
+                            
+                            <div class="p-6">
+                                ${renderTabContent()}
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            `;
+        }
+        
+        function renderTabContent() {
+            if (currentTab === 'ai') {
+                return `
+                    <div class="space-y-4">
+                        <select id="aiSubject" class="w-full p-3 border rounded-lg focus:ring-2 focus:ring-purple-500">
+                            <option value="Computer Science">💻 Computer Science</option>
+                            <option value="Mathematics">📐 Mathematics</option>
+                            <option value="Engineering">🔧 Engineering</option>
+                            <option value="Business">💼 Business Administration</option>
+                            <option value="Economics">📊 Economics</option>
+                        </select>
+                        <textarea id="aiQuestion" rows="4" class="w-full p-3 border rounded-lg focus:ring-2 focus:ring-purple-500" placeholder="Ask me anything... Examples:&#10;• How do I calculate my GPA?&#10;• Explain polymorphism in programming&#10;• Tips for passing exams&#10;• How to create a study schedule?"></textarea>
+                        <button onclick="askAI(document.getElementById('aiQuestion').value, document.getElementById('aiSubject').value, ${currentUser?.level}, '${currentUser?.university}')" class="btn-primary w-full py-3 rounded-lg font-semibold">
+                            <i class="fas fa-paper-plane mr-2"></i>Ask AI Tutor
+                        </button>
+                        <div id="aiAnswer" class="hidden mt-4"></div>
+                    </div>
+                `;
+            } else if (currentTab === 'grades') {
+                if (currentUser?.university === 'UCC') {
+                    return renderUCCGradeCalculator();
+                } else {
+                    return renderKNUSTGradeCalculator();
+                }
+            } else if (currentTab === 'questions') {
+                return `
+                    <div id="questionsList" class="space-y-3">
+                        <div class="text-center py-8">
+                            <div class="loading mx-auto"></div>
+                            <p class="mt-2 text-gray-500">Loading past questions...</p>
+                        </div>
+                    </div>
+                `;
+            } else {
+                return `
+                    <div id="tipsList" class="grid md:grid-cols-2 gap-4">
+                        <div class="text-center py-8 col-span-2">
+                            <div class="loading mx-auto"></div>
+                            <p class="mt-2 text-gray-500">Loading study tips...</p>
+                        </div>
+                    </div>
+                `;
+            }
+        }
+        
+        function renderUCCGradeCalculator() {
+            let gradesHtml = '';
+            for (let i = 1; i <= uccGradeCount; i++) {
+                gradesHtml += `
+                    <div class="ucc-row flex gap-2 mb-3">
+                        <input type="text" placeholder="Course Code" class="flex-1 p-2 border rounded" id="uccCode${i}">
+                        <input type="text" placeholder="Course Name" class="flex-2 p-2 border rounded" id="uccName${i}">
+                        <select class="w-28 p-2 border rounded" id="uccGrade${i}">
+                            <option value="A">A (4.0) - 70-100%</option>
+                            <option value="B+">B+ (3.5) - 65-69%</option>
+                            <option value="B">B (3.0) - 60-64%</option>
+                            <option value="C+">C+ (2.5) - 55-59%</option>
+                            <option value="C">C (2.0) - 50-54%</option>
+                            <option value="D+">D+ (1.5) - 45-49%</option>
+                            <option value="D">D (1.0) - 40-44%</option>
+                            <option value="E">E (0) - Below 40%</option>
+                        </select>
+                        <input type="number" placeholder="Credits" class="w-20 p-2 border rounded" id="uccCredits${i}" value="3">
+                        ${i > 1 ? '<button onclick="this.parentElement.remove(); calculateUCCGPA()" class="text-red-500 hover:text-red-700"><i class="fas fa-trash"></i></button>' : ''}
+                    </div>
+                `;
+            }
+            
+            return `
+                <div class="space-y-4">
+                    <div id="uccGradesList">${gradesHtml}</div>
+                    <button onclick="uccGradeCount++; renderUCCGradeCalculator()" class="text-purple-600 hover:text-purple-800">
+                        <i class="fas fa-plus mr-1"></i> Add Another Course
+                    </button>
+                    <button onclick="calculateUCCGPA()" class="btn-primary w-full py-3 rounded-lg font-semibold">
+                        Calculate GPA
+                    </button>
+                    <div id="uccResult" class="hidden"></div>
+                </div>
+            `;
+        }
+        
+        function renderKNUSTGradeCalculator() {
+            let gradesHtml = '';
+            for (let i = 1; i <= knustGradeCount; i++) {
+                gradesHtml += `
+                    <div class="knust-row flex gap-2 mb-3">
+                        <input type="text" placeholder="Course Code" class="flex-1 p-2 border rounded" id="knustCode${i}">
+                        <input type="text" placeholder="Course Name" class="flex-2 p-2 border rounded" id="knustName${i}">
+                        <input type="number" placeholder="Score %" class="w-24 p-2 border rounded" id="knustScore${i}" step="0.01">
+                        <input type="number" placeholder="Credits" class="w-20 p-2 border rounded" id="knustCredits${i}" value="3">
+                        ${i > 1 ? '<button onclick="this.parentElement.remove(); calculateKNUSTCWA()" class="text-red-500 hover:text-red-700"><i class="fas fa-trash"></i></button>' : ''}
+                    </div>
+                `;
+            }
+            
+            return `
+                <div class="space-y-4">
+                    <div class="bg-blue-50 p-4 rounded-lg mb-4">
+                        <p class="text-sm text-blue-800"><i class="fas fa-info-circle mr-2"></i> CWA = Σ(Score × Credits) ÷ Σ(Credits)</p>
+                        <p class="text-xs text-blue-600 mt-1">Example: 75% in 3-credit course = 225 points</p>
+                    </div>
+                    <div id="knustGradesList">${gradesHtml}</div>
+                    <button onclick="knustGradeCount++; renderKNUSTGradeCalculator()" class="text-purple-600 hover:text-purple-800">
+                        <i class="fas fa-plus mr-1"></i> Add Another Course
+                    </button>
+                    <button onclick="calculateKNUSTCWA()" class="btn-primary w-full py-3 rounded-lg font-semibold">
+                        Calculate CWA
+                    </button>
+                    <div id="knustResult" class="hidden"></div>
+                </div>
+            `;
+        }
+        
+        async function loadPastQuestions() {
+            try {
+                const response = await fetch(`${API_URL}/api/past-questions?user_id=${currentUser?.user_id}`);
+                const data = await response.json();
+                const container = document.getElementById('questionsList');
+                
+                if (container) {
+                    if (data.questions.length === 0) {
+                        container.innerHTML = '<div class="text-center text-gray-500 py-8">No past questions found.</div>';
+                    } else {
+                        container.innerHTML = data.questions.map(q => `
+                            <div class="border rounded-lg p-4 hover:shadow-lg transition">
+                                <div class="flex justify-between items-start flex-wrap gap-3">
+                                    <div>
+                                        <div class="flex items-center gap-2 mb-2">
+                                            <span class="text-xs bg-purple-100 text-purple-700 px-2 py-1 rounded">${q.course}</span>
+                                            <span class="text-xs bg-gray-100 text-gray-600 px-2 py-1 rounded">${q.year}</span>
+                                        </div>
+                                        <h3 class="font-semibold">${q.title}</h3>
+                                        <p class="text-sm text-gray-500 mt-1">${q.university}</p>
+                                    </div>
+                                    <div>
+                                        ${q.locked ? 
+                                            `<button onclick="showMomoPayment()" class="bg-yellow-500 text-white px-4 py-2 rounded-lg text-sm font-semibold">
+                                                <i class="fas fa-lock mr-1"></i> Premium
+                                             </button>` :
+                                            `<button class="bg-green-500 text-white px-4 py-2 rounded-lg text-sm font-semibold">
+                                                <i class="fas fa-download mr-1"></i> Download
+                                             </button>`
+                                        }
+                                    </div>
+                                </div>
+                            </div>
+                        `).join('');
+                    }
+                }
+            } catch (error) {
+                console.error('Error loading past questions:', error);
+                const container = document.getElementById('questionsList');
+                if (container) {
+                    container.innerHTML = '<div class="text-center text-red-500 py-8">Error loading past questions. Make sure the backend is running.</div>';
+                }
+            }
+        }
+        
+        async function loadStudyTips() {
+            try {
+                const response = await fetch(`${API_URL}/api/study-tips`);
+                const data = await response.json();
+                const container = document.getElementById('tipsList');
+                
+                if (container) {
+                    container.innerHTML = data.tips.map(tip => `
+                        <div class="bg-gradient-to-r from-purple-50 to-pink-50 p-5 rounded-xl hover:shadow-md transition">
+                            <div class="flex items-start gap-3">
+                                <div class="text-3xl">${tip.title.split(' ')[0]}</div>
+                                <div>
+                                    <h3 class="font-bold text-lg mb-2">${tip.title}</h3>
+                                    <p class="text-gray-700">${tip.description}</p>
+                                </div>
+                            </div>
+                        </div>
+                    `).join('');
+                }
+            } catch (error) {
+                console.error('Error loading study tips:', error);
+                const container = document.getElementById('tipsList');
+                if (container) {
+                    container.innerHTML = '<div class="text-center text-red-500 py-8 col-span-2">Error loading study tips.</div>';
+                }
+            }
+        }
+        
+        // ============ MODAL ============
+        
+        let activeModal = null;
+        
+        function showModal(content) {
+            if (activeModal) activeModal.remove();
+            const modalDiv = document.createElement('div');
+            modalDiv.className = 'modal';
+            modalDiv.innerHTML = `<div class="modal-content animate-slide">${content}</div>`;
+            document.body.appendChild(modalDiv);
+            activeModal = modalDiv;
+        }
+        
+        function closeModal() {
+            if (activeModal) {
+                activeModal.remove();
+                activeModal = null;
+            }
+        }
+        
+        // ============ RENDER FUNCTION ==========
+        
+        function render() {
+            const app = document.getElementById('app');
+            
+            if (!currentUser) {
+                app.innerHTML = renderLogin();
+                
+                // Attach register form handler
+                const registerForm = document.getElementById('registerForm');
+                if (registerForm) {
+                    registerForm.onsubmit = async (e) => {
+                        e.preventDefault();
+                        const userData = {
+                            name: document.getElementById('name').value,
+                            email: document.getElementById('email').value,
+                            phone: document.getElementById('phone').value,
+                            university: document.getElementById('university').value,
+                            department: document.getElementById('department').value,
+                            level: parseInt(document.getElementById('level').value)
+                        };
+                        await registerUser(userData);
+                    };
+                }
+            } else {
+                app.innerHTML = renderDashboard();
+                
+                // Load data based on current tab
+                if (currentTab === 'questions') {
+                    setTimeout(loadPastQuestions, 100);
+                }
+                if (currentTab === 'tips') {
+                    setTimeout(loadStudyTips, 100);
+                }
+            }
+        }
+        
+        // Make functions globally available
+        window.askAI = askAI;
+        window.showMomoPayment = showMomoPayment;
+        window.confirmPayment = confirmPayment;
+        window.calculateUCCGPA = calculateUCCGPA;
+        window.calculateKNUSTCWA = calculateKNUSTCWA;
+        window.renderUCCGradeCalculator = renderUCCGradeCalculator;
+        window.renderKNUSTGradeCalculator = renderKNUSTGradeCalculator;
+        window.render = render;
+        
+        // Check for saved session
+        const savedUser = localStorage.getItem('akademic_user');
+        if (savedUser) {
+            currentUser = JSON.parse(savedUser);
+            checkAccess().then(() => render());
+        } else {
+            render();
+        }
+    </script>
+</body>
+</html>
